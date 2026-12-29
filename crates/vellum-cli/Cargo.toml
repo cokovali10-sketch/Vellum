@@ -11,8 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 vellum-core = { path = "../vellum-core" }
-vellum-crdt = { path = "../vellum-crdt" }
 vellum-markdown = { path = "../vellum-markdown" }
 vellum-search = { path = "../vellum-search" }
 vellum-tasks = { path = "../vellum-tasks" }
+vellum-db = { path = "../vellum-db" }
 vellum-storage = { path = "../vellum-storage" }

@@ -1,0 +1,9 @@
+[package]
+name = "vellum-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Typed Notion-style databases, relations, filter/sort AST, and view projections for Vellum."
+
+[dependencies]
+vellum-core = { path = "../vellum-core" }

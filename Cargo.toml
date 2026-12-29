@@ -6,12 +6,12 @@ members = [
     "crates/vellum-markdown",
     "crates/vellum-search",
     "crates/vellum-tasks",
+    "crates/vellum-db",
     "crates/vellum-storage",
     "crates/vellum-cli",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/cokovali10-sketch/Vellum"

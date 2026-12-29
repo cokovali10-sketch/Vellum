@@ -17,7 +17,7 @@ Zero cloud lock-in. Zero external runtime dependencies. Instant offline speed.
 ## Master Roadmap
 
 - [x] **Phase 1 — Foundation:** Multi-crate Rust workspace, CRDT core, Markdown/WikiLinks, BM25 search, Task board, Atomic Vault, CLI.
-- [ ] **Phase 2 — Database & Relations Engine:** Typed properties, query AST (filter/sort/group), Table/Board/Calendar/Gallery views.
+- [x] **Phase 2 — Database & Relations Engine (`vellum-db`):** Typed properties, query AST (filter/sort/group), Table/Board/Calendar/Gallery views, JSON export.
 - [ ] **Phase 3 — Real-Time Sync & Collaboration:** Delta-sync protocol, peer discovery, RGA collaborative text CRDT, E2E encrypted snapshots.
 - [ ] **Phase 4 — Built-in MCP & AI Layer:** Local stdio MCP server for AI agents, hybrid search, daily briefs & triage.
 - [ ] **Phase 5 — Flagship Glassmorphism Desktop UI:** Slash-command block editor, `Cmd+K` palette, interactive Kanban & backlink graph.

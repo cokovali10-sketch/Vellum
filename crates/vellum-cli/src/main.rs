@@ -29,6 +29,7 @@ fn main() -> ExitCode {
         "list" => cmd_list(&args[1..]),
         "search" => cmd_search(&args[1..]),
         "backlinks" => cmd_backlinks(&args[1..]),
+        "status" => cmd_status(&args[1..]),
         other => {
             eprintln!("Unknown command '{}'. Run `vellum help`.", other);
             ExitCode::from(2)
@@ -45,6 +46,7 @@ USAGE:\n\
     vellum list [--vault d]               List all pages in the vault\n\
     vellum search <query> [--vault d]     Instant offline BM25 full-text search\n\
     vellum backlinks [--vault d]          Show [[WikiLink]] backlink graph\n\
+    vellum status [--vault d]             Show vault health, pages, links, tasks and DB engine\n\
     vellum version                        Print version\n",
         VERSION
     );
@@ -152,6 +154,25 @@ fn cmd_search(args: &[String]) -> ExitCode {
             println!("  [{:.3}] {} ({})", h.score, h.title, h.doc_id);
         }
     }
+    ExitCode::SUCCESS
+}
+
+fn cmd_status(args: &[String]) -> ExitCode {
+    let vault = Vault::new(vault_arg(args));
+    let pages = vault.list_pages().unwrap_or_default();
+    let backlinks = vault.backlinks().unwrap_or_default();
+    let board = vellum_tasks::TaskBoard::new("VEL");
+    let db = vellum_db::Database::new("default");
+    println!(
+        "Vellum {} | vault={} | pages={} | backlink_targets={} | task_board={} ({:.0}% done) | db_engine={}",
+        VERSION,
+        vault.root_path().display(),
+        pages.len(),
+        backlinks.len(),
+        board.prefix,
+        board.completion_pct(),
+        db.name
+    );
     ExitCode::SUCCESS
 }
 
