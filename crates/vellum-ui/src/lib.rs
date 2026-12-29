@@ -249,6 +249,46 @@ pub fn dispatch(
             }
             ("200 OK", "application/json", "{\"ok\":true}".to_string())
         }
+        ("GET", "/api/export") => {
+            let pages = vault.list_pages().unwrap_or_default();
+            let board = TaskBoard::load_tsv(&tasks_path, "VEL");
+            let pages_json: Vec<String> = pages
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{{\"slug\":\"{}\",\"title\":\"{}\",\"markdown\":\"{}\"}}",
+                        json_escape(&p.slug),
+                        json_escape(&p.title),
+                        json_escape(&serialize_markdown_page(p))
+                    )
+                })
+                .collect();
+            let tasks_json: Vec<String> = board
+                .tasks
+                .values()
+                .map(|t| {
+                    format!(
+                        "{{\"key\":\"{}\",\"title\":\"{}\",\"status\":\"{}\",\"priority\":\"{}\"}}",
+                        json_escape(&t.key),
+                        json_escape(&t.title),
+                        t.status.as_str(),
+                        t.priority.as_str()
+                    )
+                })
+                .collect();
+            (
+                "200 OK",
+                "application/json",
+                format!(
+                    "{{\"vellum_version\":\"{}\",\"exported_pages\":{},\"exported_tasks\":{},\"pages\":[{}],\"tasks\":[{}]}}",
+                    env!("CARGO_PKG_VERSION"),
+                    pages.len(),
+                    board.tasks.len(),
+                    pages_json.join(","),
+                    tasks_json.join(",")
+                ),
+            )
+        }
         ("GET", "/api/backlinks") => {
             let map = vault.backlinks().unwrap_or_default();
             let entries: Vec<String> = map
@@ -391,24 +431,34 @@ textarea{font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:
 #toast{position:fixed;bottom:18px;right:18px;background:#065f46;color:#ecfdf5;padding:10px 16px;border-radius:10px;font-size:13px;display:none;border:1px solid #34d399}
 </style></head><body>
 <aside class="side">
-  <div class="brandRow"><div class="brand">Vellum</div><span class="pill">v2.0</span></div>
+  <div class="brandRow"><div class="brand">Vellum</div><span class="pill">v2.1</span></div>
   <div class="tabs">
     <button id="t-notes" class="tab active" onclick="switchTab('notes')">Notes</button>
     <button id="t-tasks" class="tab" onclick="switchTab('tasks')">Kanban</button>
     <button id="t-graph" class="tab" onclick="switchTab('graph')">Graph</button>
   </div>
   <input id="q" placeholder="Search (Ctrl+K)..." oninput="doSearch(this.value)">
-  <button class="btn" onclick="newPage()">+ New Page</button>
+  <div class="row">
+    <button class="btn" style="flex:1" onclick="newPage()">+ New</button>
+    <button class="btn ghost" onclick="exportVault()">Backup</button>
+  </div>
   <div id="pages" class="list"></div>
 </aside>
 <main class="main">
   <div id="view-notes" class="glass">
-    <div class="row" style="margin-bottom:12px">
+    <div class="row" style="margin-bottom:10px">
       <input id="ed-title" placeholder="Page title..." style="font-size:17px;font-weight:700">
-      <button class="btn" onclick="savePage()">Save Page</button>
+      <button class="btn ghost" onclick="insertSlash('/h2')">H2</button>
+      <button class="btn ghost" onclick="insertSlash('/todo')">Todo</button>
+      <button class="btn ghost" onclick="insertSlash('/code')">Code</button>
+      <button class="btn ghost" onclick="insertSlash('/callout')">Callout</button>
+      <button class="btn" onclick="savePage()">Save</button>
     </div>
-    <textarea id="ed-body" placeholder="# Write Markdown, [[WikiLinks]], #tags, - [ ] tasks..."></textarea>
-    <div id="note-meta" class="sub" style="margin-top:8px">Atomic local-first Markdown storage · Zero cloud</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+      <textarea id="ed-body" oninput="renderPreview()" placeholder="# Write Markdown, [[WikiLinks]], #tags, - [ ] tasks..."></textarea>
+      <div id="preview" style="background:rgba(7,11,20,.55);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:14px 16px;min-height:360px;overflow-y:auto;line-height:1.6;font-size:14px"></div>
+    </div>
+    <div id="note-meta" class="sub" style="margin-top:8px">Instant local-first split preview · Click [[WikiLinks]] to jump · Zero cloud lock-in</div>
   </div>
   <div id="view-tasks" class="glass" style="display:none">
     <div class="row" style="margin-bottom:14px">
@@ -441,6 +491,33 @@ async function loadPages(){
   const p=await (await fetch('/api/pages')).json();
   document.getElementById('pages').innerHTML=p.pages.map(x=>`<div class="item" onclick="openPage('${esc(x.slug)}')"><b>${esc(x.title)}</b><div class="sub">${x.blocks} blocks · ${x.links} links</div></div>`).join('')||'<div class="sub">No pages yet</div>';
 }
+function slugify(s){return String(s).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled';}
+function renderPreview(){
+  const raw=document.getElementById('ed-body').value;
+  const html=raw.split('\n').map(l=>{
+    const s=esc(l).replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,(_,t,a)=>`<a href="#" style="color:#22d3ee;text-decoration:none;border-bottom:1px dashed #22d3ee" onclick="openPage('${slugify(t)}');return false;">${a||t}</a>`);
+    if(l.startsWith('### '))return `<h3 style="margin:8px 0">${s.slice(4)}</h3>`;
+    if(l.startsWith('## '))return `<h2 style="margin:10px 0">${s.slice(3)}</h2>`;
+    if(l.startsWith('# '))return `<h1 style="margin:10px 0;font-size:20px">${s.slice(2)}</h1>`;
+    if(l.startsWith('- [x] ')||l.startsWith('- [X] '))return `<div>☑ <span style="text-decoration:line-through;color:#94a3b8">${s.slice(6)}</span></div>`;
+    if(l.startsWith('- [ ] '))return `<div>☐ ${s.slice(6)}</div>`;
+    if(l.startsWith('- '))return `<div>• ${s.slice(2)}</div>`;
+    if(l.startsWith('> '))return `<blockquote style="border-left:3px solid #34d399;margin:6px 0;padding:4px 10px;color:#cbd5e1;background:rgba(52,211,153,.06)">${s.slice(2)}</blockquote>`;
+    return s?`<div>${s}</div>`:`<div style="height:8px"></div>`;
+  }).join('');
+  document.getElementById('preview').innerHTML=html||'<span class="sub">Live preview...</span>';
+}
+function insertSlash(cmd){
+  const ta=document.getElementById('ed-body');
+  const map={'/h2':'\n## Section\n','/todo':'\n- [ ] New task\n','/code':'\n```rust\n// code\n```\n','/callout':'\n> [!NOTE] Important insight\n'};
+  ta.value+=(map[cmd]||'');renderPreview();ta.focus();
+}
+async function exportVault(){
+  const r=await (await fetch('/api/export')).json();
+  const blob=new Blob([JSON.stringify(r,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='vellum-backup.json';a.click();
+  toast('Exported '+r.exported_pages+' page(s), '+r.exported_tasks+' task(s)');
+}
 async function openPage(slug){
   switchTab('notes');
   const p=await (await fetch('/api/page?slug='+encodeURIComponent(slug))).json();
@@ -448,11 +525,13 @@ async function openPage(slug){
   document.getElementById('ed-title').value=p.title;
   document.getElementById('ed-body').value=p.markdown;
   document.getElementById('note-meta').textContent='Opened: '+p.slug+'.md';
+  renderPreview();
 }
 function newPage(){
   switchTab('notes');
   document.getElementById('ed-title').value='';
   document.getElementById('ed-body').value='# New Note\n\nWrite here and link with [[Welcome]] #note\n';
+  renderPreview();
   document.getElementById('ed-title').focus();
 }
 async function savePage(){
@@ -546,6 +625,11 @@ mod tests {
         let (st, _, tasks) = dispatch(&vault, "GET", "/api/tasks", "");
         assert_eq!(st, "200 OK");
         assert!(tasks.contains("100.0"));
+
+        let (st, _, exp) = dispatch(&vault, "GET", "/api/export", "");
+        assert_eq!(st, "200 OK");
+        assert!(exp.contains("\"exported_pages\":1"));
+        assert!(exp.contains("\"exported_tasks\":1"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
