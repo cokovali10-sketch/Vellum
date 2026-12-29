@@ -30,6 +30,7 @@ fn main() -> ExitCode {
         "search" => cmd_search(&args[1..]),
         "backlinks" => cmd_backlinks(&args[1..]),
         "status" => cmd_status(&args[1..]),
+        "mcp" => cmd_mcp(&args[1..]),
         other => {
             eprintln!("Unknown command '{}'. Run `vellum help`.", other);
             ExitCode::from(2)
@@ -47,6 +48,7 @@ USAGE:\n\
     vellum search <query> [--vault d]     Instant offline BM25 full-text search\n\
     vellum backlinks [--vault d]          Show [[WikiLink]] backlink graph\n\
     vellum status [--vault d]             Show vault health, pages, links, tasks and DB engine\n\
+    vellum mcp [--vault d]                Start stdio JSON-RPC 2.0 MCP server (4 vault tools)\n\
     vellum version                        Print version\n",
         VERSION
     );
@@ -154,6 +156,20 @@ fn cmd_search(args: &[String]) -> ExitCode {
             println!("  [{:.3}] {} ({})", h.score, h.title, h.doc_id);
         }
     }
+    ExitCode::SUCCESS
+}
+
+fn cmd_mcp(args: &[String]) -> ExitCode {
+    let vault = Vault::new(vault_arg(args));
+    if let Err(e) = vault.init() {
+        eprintln!("failed to initialize vault: {}", e);
+        return ExitCode::from(1);
+    }
+    eprintln!(
+        "[vellum-mcp] serving vault '{}' over stdio",
+        vault.root_path().display()
+    );
+    vellum_mcp::serve_stdio(&vault);
     ExitCode::SUCCESS
 }
 

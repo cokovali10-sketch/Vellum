@@ -1,0 +1,12 @@
+[package]
+name = "vellum-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Built-in zero-dependency stdio JSON-RPC 2.0 MCP server for Vellum vaults."
+
+[dependencies]
+vellum-core = { path = "../vellum-core" }
+vellum-markdown = { path = "../vellum-markdown" }
+vellum-search = { path = "../vellum-search" }
+vellum-storage = { path = "../vellum-storage" }

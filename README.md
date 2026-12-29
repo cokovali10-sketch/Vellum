@@ -19,7 +19,7 @@ Zero cloud lock-in. Zero external runtime dependencies. Instant offline speed.
 - [x] **Phase 1 — Foundation:** Multi-crate Rust workspace, CRDT core, Markdown/WikiLinks, BM25 search, Task board, Atomic Vault, CLI.
 - [x] **Phase 2 — Database & Relations Engine (`vellum-db`):** Typed properties, query AST (filter/sort/group), Table/Board/Calendar/Gallery views, JSON export.
 - [x] **Phase 3 — Real-Time Sync & Collaboration (`vellum-crdt`):** RGA/Sequence CRDT for conflict-free text editing, causal `OpLog`, and delta-sync engine.
-- [ ] **Phase 4 — Built-in MCP & AI Layer:** Local stdio MCP server for AI agents, hybrid search, daily briefs & triage.
+- [x] **Phase 4 — Built-in MCP & AI Layer (`vellum-mcp`):** Local stdio MCP server exposing `vellum_search`, `vellum_read`, `vellum_write`, and `vellum_backlinks`.
 - [ ] **Phase 5 — Flagship Glassmorphism Desktop UI:** Slash-command block editor, `Cmd+K` palette, interactive Kanban & backlink graph.
 - [ ] **Phase 6 — Scale & Ecosystem:** 100k-note benchmarks, Obsidian/Notion importers, 3-OS release binaries.
 
