@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vellum-core",
+    "crates/vellum-crdt",
+    "crates/vellum-markdown",
+    "crates/vellum-search",
+    "crates/vellum-tasks",
+    "crates/vellum-storage",
+    "crates/vellum-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/cokovali10-sketch/Vellum"

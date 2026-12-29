@@ -1,0 +1,18 @@
+[package]
+name = "vellum-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI entrypoint for the Vellum local-first Knowledge & Task OS."
+
+[[bin]]
+name = "vellum"
+path = "src/main.rs"
+
+[dependencies]
+vellum-core = { path = "../vellum-core" }
+vellum-crdt = { path = "../vellum-crdt" }
+vellum-markdown = { path = "../vellum-markdown" }
+vellum-search = { path = "../vellum-search" }
+vellum-tasks = { path = "../vellum-tasks" }
+vellum-storage = { path = "../vellum-storage" }

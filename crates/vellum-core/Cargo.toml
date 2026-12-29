@@ -1,0 +1,6 @@
+[package]
+name = "vellum-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core domain types, deterministic IDs, validation, and errors for Vellum."

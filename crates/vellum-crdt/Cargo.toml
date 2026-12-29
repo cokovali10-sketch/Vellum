@@ -1,0 +1,6 @@
+[package]
+name = "vellum-crdt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Conflict-free replicated data types (Lamport, Vector clocks, LWW-Register, LWW-Set) for offline-first Vellum sync."

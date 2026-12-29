@@ -1,0 +1,9 @@
+[package]
+name = "vellum-markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bidirectional Markdown, YAML frontmatter, WikiLinks, and block parser for Vellum."
+
+[dependencies]
+vellum-core = { path = "../vellum-core" }

@@ -1,0 +1,9 @@
+[package]
+name = "vellum-tasks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Linear-style issue tracker, cycles, and Kanban projections for Vellum."
+
+[dependencies]
+vellum-core = { path = "../vellum-core" }
