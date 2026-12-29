@@ -95,6 +95,73 @@ impl TaskBoard {
             .count();
         (done as f64 / active.len() as f64) * 100.0
     }
+
+    /// Persist board atomically as TSV (`key\tstatus\tpriority\ttitle`).
+    pub fn save_tsv(&self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("create tasks dir: {}", e))?;
+            }
+        }
+        let mut out = format!("prefix={}\nnext={}\n", self.prefix, self.next_num);
+        for t in self.tasks.values() {
+            let safe_title = t.title.replace(['\t', '\n', '\r'], " ");
+            out.push_str(&format!(
+                "t\t{}\t{}\t{}\t{}\n",
+                t.key,
+                t.status.as_str(),
+                t.priority.as_str(),
+                safe_title
+            ));
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, out).map_err(|e| format!("write temp tasks: {}", e))?;
+        if path.exists() {
+            let _ = std::fs::remove_file(path);
+        }
+        std::fs::rename(&tmp, path).map_err(|e| format!("commit tasks: {}", e))
+    }
+
+    /// Load a previously saved board from TSV (returns empty board if file does not exist).
+    pub fn load_tsv(path: &std::path::Path, default_prefix: &str) -> Self {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return Self::new(default_prefix);
+        };
+        let mut board = Self::new(default_prefix);
+        for line in raw.lines() {
+            if let Some(v) = line.strip_prefix("prefix=") {
+                board.prefix = v.to_string();
+            } else if let Some(v) = line.strip_prefix("next=") {
+                if let Ok(n) = v.parse::<u64>() {
+                    board.next_num = n.max(1);
+                }
+            } else if let Some(rest) = line.strip_prefix("t\t") {
+                let mut parts = rest.splitn(4, '\t');
+                let (Some(key), Some(st), Some(pr), Some(title)) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                else {
+                    continue;
+                };
+                let ts = now_ms();
+                board.tasks.insert(
+                    key.to_string(),
+                    Task {
+                        id: VellumId::from_seed("tsk", key),
+                        key: key.to_string(),
+                        title: title.to_string(),
+                        status: TaskStatus::parse(st).unwrap_or(TaskStatus::Todo),
+                        priority: Priority::parse(pr).unwrap_or(Priority::Medium),
+                        cycle: None,
+                        tags: BTreeSet::new(),
+                        linked_page: None,
+                        created_at_ms: ts,
+                        updated_at_ms: ts,
+                    },
+                );
+            }
+        }
+        board
+    }
 }
 
 #[cfg(test)]

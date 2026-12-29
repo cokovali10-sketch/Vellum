@@ -7,5 +7,7 @@ description = "Loopback-only Glassmorphism local UI server for Vellum vaults."
 
 [dependencies]
 vellum-core = { path = "../vellum-core" }
+vellum-markdown = { path = "../vellum-markdown" }
 vellum-search = { path = "../vellum-search" }
 vellum-storage = { path = "../vellum-storage" }
+vellum-tasks = { path = "../vellum-tasks" }

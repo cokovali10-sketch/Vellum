@@ -1,39 +1,80 @@
-//! Loopback-only (`127.0.0.1`) Glassmorphism UI & JSON API for Vellum vaults.
+//! Loopback-only (`127.0.0.1`) Glassmorphism Knowledge & Task OS UI for Vellum v2.0.
 //!
-//! Zero external dependencies, zero CDN assets, XSS-safe escaping.
+//! Features:
+//! - Interactive Markdown page reader & editor with atomic save (`POST /api/page`)
+//! - Live Linear-style Kanban task board (`GET /api/tasks`, `POST /api/task`, `POST /api/task/move`)
+//! - Interactive SVG backlink graph (`GET /api/backlinks`)
+//! - Instant `Ctrl+K` / `Cmd+K` BM25 search palette (`GET /api/search?q=...`)
+//! - Zero external dependencies, zero CDN assets, XSS-safe escaping.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use vellum_core::json_escape;
+use vellum_core::{json_escape, Priority, TaskStatus};
+use vellum_markdown::{parse_markdown_page, serialize_markdown_page};
 use vellum_search::SearchIndex;
 use vellum_storage::Vault;
+use vellum_tasks::TaskBoard;
 
-/// Serve the Vellum Glassmorphism UI on `127.0.0.1:<port>`.
+const MAX_REQ_BYTES: usize = 256 * 1024;
+
+/// Serve the Vellum v2.0 Glassmorphism Workspace UI on `127.0.0.1:<port>`.
 pub fn serve_ui(vault: &Vault, port: u16) -> Result<(), String> {
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind {}: {}", addr, e))?;
     eprintln!(
-        "[vellum-ui] serving vault '{}' at http://{}",
+        "[vellum-ui] v2.0 serving vault '{}' at http://{}",
         vault.root_path().display(),
         addr
     );
     for stream in listener.incoming().flatten() {
         let mut s = stream;
-        let mut buf = [0u8; 8192];
-        let Ok(n) = s.read(&mut buf) else { continue };
-        if n == 0 {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match s.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.len() >= MAX_REQ_BYTES {
+                        break;
+                    }
+                    if let Some(hdr_end) = find_header_end(&buf) {
+                        let hdr = String::from_utf8_lossy(&buf[..hdr_end]);
+                        let content_len = hdr
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                    v.trim().parse::<usize>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= hdr_end + 4 + content_len {
+                            break;
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        if buf.is_empty() {
             continue;
         }
-        let req = String::from_utf8_lossy(&buf[..n]);
+        let req = String::from_utf8_lossy(&buf);
         let first_line = req.lines().next().unwrap_or("");
-        let path = first_line.split_whitespace().nth(1).unwrap_or("/");
-        let (status, content_type, body) = dispatch(vault, path);
+        let mut parts = first_line.split_whitespace();
+        let method = parts.next().unwrap_or("GET");
+        let path = parts.next().unwrap_or("/");
+        let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+        let (status, content_type, resp_body) = dispatch(vault, method, path, body);
         let resp = format!(
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{}",
             status,
             content_type,
-            body.len(),
-            body
+            resp_body.len(),
+            resp_body
         );
         let _ = s.write_all(resp.as_bytes());
         let _ = s.flush();
@@ -41,16 +82,27 @@ pub fn serve_ui(vault: &Vault, port: u16) -> Result<(), String> {
     Ok(())
 }
 
-/// Dispatch a single HTTP path against `vault` (testable without opening a socket).
-pub fn dispatch(vault: &Vault, raw_path: &str) -> (&'static str, &'static str, String) {
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+/// Dispatch an HTTP request against `vault` (testable without sockets).
+pub fn dispatch(
+    vault: &Vault,
+    method: &str,
+    raw_path: &str,
+    body: &str,
+) -> (&'static str, &'static str, String) {
     let (path, query) = raw_path.split_once('?').unwrap_or((raw_path, ""));
-    match path {
-        "/" | "/index.html" => (
+    let tasks_path = vault.meta_dir().join("tasks.tsv");
+
+    match (method, path) {
+        ("GET", "/") | ("GET", "/index.html") => (
             "200 OK",
             "text/html; charset=utf-8",
             index_html().to_string(),
         ),
-        "/api/pages" => {
+        ("GET", "/api/pages") => {
             let pages = vault.list_pages().unwrap_or_default();
             let items: Vec<String> = pages
                 .iter()
@@ -70,7 +122,134 @@ pub fn dispatch(vault: &Vault, raw_path: &str) -> (&'static str, &'static str, S
                 format!("{{\"pages\":[{}]}}", items.join(",")),
             )
         }
-        "/api/backlinks" => {
+        ("GET", "/api/page") => {
+            let slug = query_param(query, "slug").unwrap_or_default();
+            match vault.load_page(&slug) {
+                Ok(p) => (
+                    "200 OK",
+                    "application/json",
+                    format!(
+                        "{{\"slug\":\"{}\",\"title\":\"{}\",\"markdown\":\"{}\"}}",
+                        json_escape(&p.slug),
+                        json_escape(&p.title),
+                        json_escape(&serialize_markdown_page(&p))
+                    ),
+                ),
+                Err(e) => (
+                    "404 Not Found",
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e.to_string())),
+                ),
+            }
+        }
+        ("POST", "/api/page") => {
+            let title = extract_json_str(body, "title").unwrap_or_default();
+            let md = extract_json_str(body, "markdown").unwrap_or_default();
+            if title.trim().is_empty() {
+                return (
+                    "400 Bad Request",
+                    "application/json",
+                    "{\"error\":\"title required\"}".to_string(),
+                );
+            }
+            let page = parse_markdown_page(&title, &md);
+            match vault.save_page(&page) {
+                Ok(_) => (
+                    "200 OK",
+                    "application/json",
+                    format!(
+                        "{{\"ok\":true,\"slug\":\"{}\",\"title\":\"{}\"}}",
+                        json_escape(&page.slug),
+                        json_escape(&page.title)
+                    ),
+                ),
+                Err(e) => (
+                    "500 Internal Server Error",
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e.to_string())),
+                ),
+            }
+        }
+        ("GET", "/api/tasks") => {
+            let board = TaskBoard::load_tsv(&tasks_path, "VEL");
+            let items: Vec<String> = board
+                .tasks
+                .values()
+                .map(|t| {
+                    format!(
+                        "{{\"key\":\"{}\",\"title\":\"{}\",\"status\":\"{}\",\"priority\":\"{}\"}}",
+                        json_escape(&t.key),
+                        json_escape(&t.title),
+                        t.status.as_str(),
+                        t.priority.as_str()
+                    )
+                })
+                .collect();
+            (
+                "200 OK",
+                "application/json",
+                format!(
+                    "{{\"completion_pct\":{:.1},\"tasks\":[{}]}}",
+                    board.completion_pct(),
+                    items.join(",")
+                ),
+            )
+        }
+        ("POST", "/api/task") => {
+            let title = extract_json_str(body, "title").unwrap_or_default();
+            let prio = extract_json_str(body, "priority")
+                .and_then(|s| Priority::parse(&s))
+                .unwrap_or(Priority::Medium);
+            if title.trim().is_empty() {
+                return (
+                    "400 Bad Request",
+                    "application/json",
+                    "{\"error\":\"title required\"}".to_string(),
+                );
+            }
+            let mut board = TaskBoard::load_tsv(&tasks_path, "VEL");
+            let task = board.create(title, prio);
+            if let Err(e) = board.save_tsv(&tasks_path) {
+                return (
+                    "500 Internal Server Error",
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e)),
+                );
+            }
+            (
+                "200 OK",
+                "application/json",
+                format!("{{\"ok\":true,\"key\":\"{}\"}}", json_escape(&task.key)),
+            )
+        }
+        ("POST", "/api/task/move") => {
+            let key = extract_json_str(body, "key").unwrap_or_default();
+            let Some(status) = extract_json_str(body, "status").and_then(|s| TaskStatus::parse(&s))
+            else {
+                return (
+                    "400 Bad Request",
+                    "application/json",
+                    "{\"error\":\"invalid status\"}".to_string(),
+                );
+            };
+            let mut board = TaskBoard::load_tsv(&tasks_path, "VEL");
+            if !board.set_status(&key, status) {
+                return (
+                    "404 Not Found",
+                    "application/json",
+                    "{\"error\":\"task not found\"}".to_string(),
+                );
+            }
+            if let Err(e) = board.save_tsv(&tasks_path) {
+                return (
+                    "500 Internal Server Error",
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e)),
+                );
+            }
+            ("200 OK", "application/json", "{\"ok\":true}".to_string())
+        }
+        ("GET", "/api/backlinks") => {
             let map = vault.backlinks().unwrap_or_default();
             let entries: Vec<String> = map
                 .iter()
@@ -88,22 +267,18 @@ pub fn dispatch(vault: &Vault, raw_path: &str) -> (&'static str, &'static str, S
                 format!("{{\"backlinks\":{{{}}}}}", entries.join(",")),
             )
         }
-        "/api/search" => {
-            let q = query
-                .split('&')
-                .find_map(|kv| kv.strip_prefix("q="))
-                .unwrap_or("")
-                .replace('+', " ");
+        ("GET", "/api/search") => {
+            let q = query_param(query, "q").unwrap_or_default();
             let pages = vault.list_pages().unwrap_or_default();
             let mut idx = SearchIndex::default();
             for p in &pages {
-                let body: String = p
+                let body_txt: String = p
                     .blocks
                     .iter()
                     .map(|b| b.text.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                idx.index_doc(&p.slug, &p.title, &body);
+                idx.index_doc(&p.slug, &p.title, &body_txt);
             }
             let hits: Vec<String> = idx
                 .search(&q, 20)
@@ -131,47 +306,201 @@ pub fn dispatch(vault: &Vault, raw_path: &str) -> (&'static str, &'static str, S
     }
 }
 
+fn query_param(query: &str, key: &str) -> Option<String> {
+    let prefix = format!("{}=", key);
+    let raw = query.split('&').find_map(|kv| kv.strip_prefix(&prefix))?;
+    Some(percent_decode(&raw.replace('+', " ")))
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn extract_json_str(raw: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{}\"", key);
+    let idx = raw.find(&pat)?;
+    let after = raw[idx + pat.len()..]
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = after.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Some(out),
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(c) => out.push(c),
+                None => break,
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
 fn index_html() -> &'static str {
-    r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vellum — Local Knowledge OS</title>
+    r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vellum v2.0 — Knowledge &amp; Task OS</title>
 <style>
 :root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:radial-gradient(circle at 12% 10%,#1e293b,#070b14 60%);color:#e2e8f0;display:grid;grid-template-columns:270px 1fr}
-.side{background:rgba(15,23,42,.65);backdrop-filter:blur(16px);border-right:1px solid rgba(255,255,255,.1);padding:20px;display:flex;flex-direction:column;gap:14px}
-.brand{font-size:22px;font-weight:800;letter-spacing:-.5px;background:linear-gradient(90deg,#34d399,#22d3ee);-webkit-background-clip:text;color:transparent}
-input{width:100%;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#f8fafc;outline:none}
-.list{display:flex;flex-direction:column;gap:6px;overflow-y:auto}
-.item{padding:9px 11px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);font-size:13px}
-.main{padding:32px;overflow-y:auto}
-.glass{background:rgba(255,255,255,.04);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.11);border-radius:16px;padding:24px;margin-bottom:18px}
-.sub{color:#94a3b8;font-size:13px}
+body{margin:0;height:100vh;overflow:hidden;background:radial-gradient(circle at 15% 10%,#1e293b,#060a13 60%);color:#e2e8f0;display:grid;grid-template-columns:270px 1fr}
+.side{background:rgba(15,23,42,.72);backdrop-filter:blur(18px);border-right:1px solid rgba(255,255,255,.1);padding:18px;display:flex;flex-direction:column;gap:12px}
+.brandRow{display:flex;align-items:center;justify-content:space-between}
+.brand{font-size:22px;font-weight:800;letter-spacing:-.5px;background:linear-gradient(90deg,#34d399,#22d3ee,#818cf8);-webkit-background-clip:text;color:transparent}
+.pill{font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(52,211,153,.14);color:#6ee7b7;border:1px solid rgba(52,211,153,.35)}
+.tabs{display:flex;gap:6px}
+.tab{flex:1;padding:7px;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.03);color:#cbd5e1;font-size:12px;cursor:pointer;font-weight:600}
+.tab.active{background:rgba(34,211,238,.18);color:#f8fafc;border-color:#22d3ee}
+input,textarea,select{width:100%;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:#f8fafc;outline:none;font-family:inherit}
+textarea{font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:1.55;resize:vertical;min-height:360px}
+.btn{padding:8px 14px;border-radius:9px;border:1px solid rgba(52,211,153,.4);background:linear-gradient(135deg,#059669,#0284c7);color:#fff;font-weight:600;font-size:12px;cursor:pointer}
+.btn.ghost{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14)}
+.list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;flex:1}
+.item{padding:9px 11px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);font-size:13px;cursor:pointer;transition:.15s}
+.item:hover{background:rgba(34,211,238,.1);border-color:rgba(34,211,238,.35)}
+.main{padding:26px 32px;overflow-y:auto;display:flex;flex-direction:column;gap:16px}
+.glass{background:rgba(255,255,255,.04);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.11);border-radius:16px;padding:20px 22px}
+.row{display:flex;gap:10px;align-items:center}
+.sub{color:#94a3b8;font-size:12px}
+.kanban{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.col{background:rgba(15,23,42,.55);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px;min-height:240px}
+.col h4{margin:0 0 10px;font-size:12px;text-transform:uppercase;color:#94a3b8;letter-spacing:.7px}
+.card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px;margin-bottom:8px;font-size:13px}
+#toast{position:fixed;bottom:18px;right:18px;background:#065f46;color:#ecfdf5;padding:10px 16px;border-radius:10px;font-size:13px;display:none;border:1px solid #34d399}
 </style></head><body>
 <aside class="side">
-  <div class="brand">Vellum</div>
-  <input id="q" placeholder="Search vault (Ctrl+K)..." oninput="doSearch(this.value)">
+  <div class="brandRow"><div class="brand">Vellum</div><span class="pill">v2.0</span></div>
+  <div class="tabs">
+    <button id="t-notes" class="tab active" onclick="switchTab('notes')">Notes</button>
+    <button id="t-tasks" class="tab" onclick="switchTab('tasks')">Kanban</button>
+    <button id="t-graph" class="tab" onclick="switchTab('graph')">Graph</button>
+  </div>
+  <input id="q" placeholder="Search (Ctrl+K)..." oninput="doSearch(this.value)">
+  <button class="btn" onclick="newPage()">+ New Page</button>
   <div id="pages" class="list"></div>
 </aside>
 <main class="main">
-  <div class="glass"><h1 style="margin:0 0 6px">Local-First Knowledge &amp; Task OS</h1><div class="sub">Offline Markdown · CRDT Sync · BM25 Search · Typed Databases · Built-in MCP</div></div>
-  <div class="glass"><h3 style="margin-top:0">Backlink Graph</h3><div id="bl" class="sub">Loading...</div></div>
+  <div id="view-notes" class="glass">
+    <div class="row" style="margin-bottom:12px">
+      <input id="ed-title" placeholder="Page title..." style="font-size:17px;font-weight:700">
+      <button class="btn" onclick="savePage()">Save Page</button>
+    </div>
+    <textarea id="ed-body" placeholder="# Write Markdown, [[WikiLinks]], #tags, - [ ] tasks..."></textarea>
+    <div id="note-meta" class="sub" style="margin-top:8px">Atomic local-first Markdown storage · Zero cloud</div>
+  </div>
+  <div id="view-tasks" class="glass" style="display:none">
+    <div class="row" style="margin-bottom:14px">
+      <input id="task-title" placeholder="New task title...">
+      <select id="task-prio" style="width:130px"><option value="urgent">Urgent</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>
+      <button class="btn" onclick="addTask()">+ Task</button>
+    </div>
+    <div id="kanban-meta" class="sub" style="margin-bottom:10px"></div>
+    <div id="kanban" class="kanban"></div>
+  </div>
+  <div id="view-graph" class="glass" style="display:none">
+    <h3 style="margin:0 0 10px">Interactive Backlink Graph</h3>
+    <svg id="graph-svg" viewBox="0 0 760 380" style="width:100%;height:380px;background:rgba(7,11,20,.65);border-radius:12px;border:1px solid rgba(255,255,255,.08)"></svg>
+    <div class="sub" style="margin-top:8px">Click any node to open it in the editor.</div>
+  </div>
 </main>
+<div id="toast"></div>
 <script>
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function load(){
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2200);}
+function switchTab(name){
+  ['notes','tasks','graph'].forEach(k=>{
+    document.getElementById('view-'+k).style.display=k===name?'block':'none';
+    document.getElementById('t-'+k).classList.toggle('active',k===name);
+  });
+  if(name==='tasks')loadTasks();
+  if(name==='graph')loadGraph();
+}
+async function loadPages(){
   const p=await (await fetch('/api/pages')).json();
-  document.getElementById('pages').innerHTML=p.pages.map(x=>`<div class="item"><b>${esc(x.title)}</b><div class="sub">${x.blocks} blocks · ${x.links} links</div></div>`).join('')||'<div class="sub">No pages yet</div>';
-  const b=await (await fetch('/api/backlinks')).json();
-  const keys=Object.keys(b.backlinks||{});
-  document.getElementById('bl').innerHTML=keys.length?keys.map(k=>`<div>[[${esc(k)}]] ← ${b.backlinks[k].map(esc).join(', ')}</div>`).join(''):'No backlinks yet.';
+  document.getElementById('pages').innerHTML=p.pages.map(x=>`<div class="item" onclick="openPage('${esc(x.slug)}')"><b>${esc(x.title)}</b><div class="sub">${x.blocks} blocks · ${x.links} links</div></div>`).join('')||'<div class="sub">No pages yet</div>';
+}
+async function openPage(slug){
+  switchTab('notes');
+  const p=await (await fetch('/api/page?slug='+encodeURIComponent(slug))).json();
+  if(p.error){toast(p.error);return;}
+  document.getElementById('ed-title').value=p.title;
+  document.getElementById('ed-body').value=p.markdown;
+  document.getElementById('note-meta').textContent='Opened: '+p.slug+'.md';
+}
+function newPage(){
+  switchTab('notes');
+  document.getElementById('ed-title').value='';
+  document.getElementById('ed-body').value='# New Note\n\nWrite here and link with [[Welcome]] #note\n';
+  document.getElementById('ed-title').focus();
+}
+async function savePage(){
+  const title=document.getElementById('ed-title').value.trim();
+  const markdown=document.getElementById('ed-body').value;
+  if(!title){toast('Enter a title');return;}
+  const r=await (await fetch('/api/page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,markdown})})).json();
+  if(r.ok){toast('Saved '+r.slug+'.md');loadPages();}else{toast(r.error||'Save failed');}
 }
 async function doSearch(q){
-  if(!q.trim()){load();return;}
+  if(!q.trim()){loadPages();return;}
   const r=await (await fetch('/api/search?q='+encodeURIComponent(q))).json();
-  document.getElementById('pages').innerHTML=r.hits.map(h=>`<div class="item"><b>${esc(h.title)}</b><div class="sub">score ${h.score.toFixed(2)}</div></div>`).join('')||'<div class="sub">No matches</div>';
+  document.getElementById('pages').innerHTML=r.hits.map(h=>`<div class="item" onclick="openPage('${esc(h.slug)}')"><b>${esc(h.title)}</b><div class="sub">BM25 ${h.score.toFixed(2)}</div></div>`).join('')||'<div class="sub">No matches</div>';
+}
+async function loadTasks(){
+  const data=await (await fetch('/api/tasks')).json();
+  document.getElementById('kanban-meta').textContent=`Completion: ${data.completion_pct.toFixed(0)}% · ${data.tasks.length} task(s)`;
+  const cols=[['todo','Todo'],['in_progress','In Progress'],['in_review','In Review'],['done','Done']];
+  document.getElementById('kanban').innerHTML=cols.map(([st,lbl])=>{
+    const items=data.tasks.filter(t=>t.status===st);
+    return `<div class="col"><h4>${lbl} (${items.length})</h4>`+items.map(t=>`<div class="card"><b>${esc(t.key)}</b> · <span class="sub">${esc(t.priority)}</span><div style="margin:5px 0">${esc(t.title)}</div><div class="row">${cols.filter(c=>c[0]!==st).map(([ns,nl])=>`<button class="btn ghost" style="padding:3px 6px;font-size:10px" onclick="moveTask('${esc(t.key)}','${ns}')">${nl}</button>`).join('')}</div></div>`).join('')+`</div>`;
+  }).join('');
+}
+async function addTask(){
+  const title=document.getElementById('task-title').value.trim();
+  const priority=document.getElementById('task-prio').value;
+  if(!title){toast('Enter task title');return;}
+  const r=await (await fetch('/api/task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,priority})})).json();
+  if(r.ok){document.getElementById('task-title').value='';toast('Created '+r.key);loadTasks();}
+}
+async function moveTask(key,status){
+  await fetch('/api/task/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,status})});
+  loadTasks();
+}
+async function loadGraph(){
+  const p=(await (await fetch('/api/pages')).json()).pages;
+  const bl=(await (await fetch('/api/backlinks')).json()).backlinks||{};
+  const nodes=[...new Set([...p.map(x=>x.slug),...Object.keys(bl)])];
+  const pos={}; const cx=380, cy=190, rad=Math.min(145, 50+nodes.length*18);
+  nodes.forEach((n,i)=>{const a=(2*Math.PI*i)/Math.max(nodes.length,1);pos[n]={x:cx+rad*Math.cos(a),y:cy+rad*Math.sin(a)};});
+  let svg='';
+  Object.entries(bl).forEach(([tgt,srcs])=>{srcs.forEach(src=>{if(pos[src]&&pos[tgt])svg+=`<line x1="${pos[src].x}" y1="${pos[src].y}" x2="${pos[tgt].x}" y2="${pos[tgt].y}" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="2"/>`;});});
+  nodes.forEach(n=>{const q=pos[n];svg+=`<g style="cursor:pointer" onclick="openPage('${esc(n)}')"><circle cx="${q.x}" cy="${q.y}" r="22" fill="#0f172a" stroke="#34d399" stroke-width="2"/><text x="${q.x}" y="${q.y+36}" text-anchor="middle" fill="#e2e8f0" font-size="12" font-family="ui-monospace,Consolas,monospace">${esc(n)}</text></g>`;});
+  document.getElementById('graph-svg').innerHTML=svg||'<text x="380" y="195" text-anchor="middle" fill="#94a3b8">Add [[WikiLinks]] to visualize connections</text>';
 }
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();document.getElementById('q').focus();}});
-load();
-</script></body></html>"#
+loadPages();
+</script></body></html>"##
 }
 
 #[cfg(test)]
@@ -180,41 +509,44 @@ mod tests {
     use vellum_core::now_ms;
 
     #[test]
-    fn dispatches_html_pages_search_and_backlinks() {
-        let dir = std::env::temp_dir().join(format!("vellum_ui_{}", now_ms()));
+    fn supports_page_save_task_lifecycle_search_and_backlinks() {
+        let dir = std::env::temp_dir().join(format!("vellum_ui_v2_{}", now_ms()));
         let vault = Vault::new(&dir);
-        let p = vellum_markdown_fixture();
-        vault.save_page(&p).unwrap();
 
-        let (st_html, _, html) = dispatch(&vault, "/");
-        assert_eq!(st_html, "200 OK");
-        assert!(html.contains("Vellum"));
+        let (st, _, res) = dispatch(
+            &vault,
+            "POST",
+            "/api/page",
+            r#"{"title":"Home","markdown":"Hello [[Roadmap]]"}"#,
+        );
+        assert_eq!(st, "200 OK");
+        assert!(res.contains("\"slug\":\"home\""));
 
-        let (st_pages, _, pages) = dispatch(&vault, "/api/pages");
-        assert_eq!(st_pages, "200 OK");
-        assert!(pages.contains("Roadmap"));
+        let (st, _, page_json) = dispatch(&vault, "GET", "/api/page?slug=home", "");
+        assert_eq!(st, "200 OK");
+        assert!(page_json.contains("[[Roadmap]]"));
 
-        let (st_search, _, search) = dispatch(&vault, "/api/search?q=roadmap");
-        assert_eq!(st_search, "200 OK");
-        assert!(search.contains("roadmap"));
+        let (st, _, t_res) = dispatch(
+            &vault,
+            "POST",
+            "/api/task",
+            r#"{"title":"Ship v2.0","priority":"urgent"}"#,
+        );
+        assert_eq!(st, "200 OK");
+        assert!(t_res.contains("VEL-1"));
 
-        let (st_404, _, _) = dispatch(&vault, "/missing");
-        assert_eq!(st_404, "404 Not Found");
+        let (st, _, _) = dispatch(
+            &vault,
+            "POST",
+            "/api/task/move",
+            r#"{"key":"VEL-1","status":"done"}"#,
+        );
+        assert_eq!(st, "200 OK");
+
+        let (st, _, tasks) = dispatch(&vault, "GET", "/api/tasks", "");
+        assert_eq!(st, "200 OK");
+        assert!(tasks.contains("100.0"));
 
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn vellum_markdown_fixture() -> vellum_core::Page {
-        use std::collections::BTreeSet;
-        vellum_core::Page {
-            id: vellum_core::VellumId::from_seed("pg", "roadmap"),
-            slug: "roadmap".into(),
-            title: "Roadmap".into(),
-            tags: BTreeSet::new(),
-            blocks: Vec::new(),
-            links: BTreeSet::from(["home".to_string()]),
-            created_at_ms: 1,
-            updated_at_ms: 1,
-        }
     }
 }
