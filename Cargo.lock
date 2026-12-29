@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "vellum-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vellum-core",
  "vellum-db",
@@ -16,33 +16,33 @@ dependencies = [
 
 [[package]]
 name = "vellum-core"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "vellum-crdt"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "vellum-db"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vellum-core",
 ]
 
 [[package]]
 name = "vellum-markdown"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vellum-core",
 ]
 
 [[package]]
 name = "vellum-search"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "vellum-storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vellum-core",
  "vellum-markdown",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "vellum-tasks"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vellum-core",
 ]

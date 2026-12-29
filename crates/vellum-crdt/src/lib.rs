@@ -3,6 +3,9 @@
 //! Guarantees strong eventual consistency (commutativity, associativity, idempotency)
 //! across devices syncing offline without a central coordinator.
 
+pub mod oplog;
+pub mod rga;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Logical Lamport timestamp paired with deterministic `replica_id` tie-breaking.
