@@ -9,10 +9,11 @@ members = [
     "crates/vellum-db",
     "crates/vellum-storage",
     "crates/vellum-mcp",
+    "crates/vellum-ui",
     "crates/vellum-cli",
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"

@@ -17,3 +17,4 @@ vellum-tasks = { path = "../vellum-tasks" }
 vellum-db = { path = "../vellum-db" }
 vellum-storage = { path = "../vellum-storage" }
 vellum-mcp = { path = "../vellum-mcp" }
+vellum-ui = { path = "../vellum-ui" }

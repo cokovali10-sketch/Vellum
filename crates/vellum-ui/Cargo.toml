@@ -1,0 +1,11 @@
+[package]
+name = "vellum-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Loopback-only Glassmorphism local UI server for Vellum vaults."
+
+[dependencies]
+vellum-core = { path = "../vellum-core" }
+vellum-search = { path = "../vellum-search" }
+vellum-storage = { path = "../vellum-storage" }

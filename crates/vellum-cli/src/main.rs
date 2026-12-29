@@ -31,6 +31,7 @@ fn main() -> ExitCode {
         "backlinks" => cmd_backlinks(&args[1..]),
         "status" => cmd_status(&args[1..]),
         "mcp" => cmd_mcp(&args[1..]),
+        "ui" => cmd_ui(&args[1..]),
         other => {
             eprintln!("Unknown command '{}'. Run `vellum help`.", other);
             ExitCode::from(2)
@@ -49,6 +50,7 @@ USAGE:\n\
     vellum backlinks [--vault d]          Show [[WikiLink]] backlink graph\n\
     vellum status [--vault d]             Show vault health, pages, links, tasks and DB engine\n\
     vellum mcp [--vault d]                Start stdio JSON-RPC 2.0 MCP server (4 vault tools)\n\
+    vellum ui [--vault d] [--port 8799]   Launch loopback Glassmorphism web UI (127.0.0.1)\n\
     vellum version                        Print version\n",
         VERSION
     );
@@ -155,6 +157,24 @@ fn cmd_search(args: &[String]) -> ExitCode {
         for h in hits {
             println!("  [{:.3}] {} ({})", h.score, h.title, h.doc_id);
         }
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_ui(args: &[String]) -> ExitCode {
+    let vault = Vault::new(vault_arg(args));
+    if let Err(e) = vault.init() {
+        eprintln!("failed to initialize vault: {}", e);
+        return ExitCode::from(1);
+    }
+    let port = args
+        .windows(2)
+        .find(|w| w[0] == "--port")
+        .and_then(|w| w[1].parse::<u16>().ok())
+        .unwrap_or(8799);
+    if let Err(e) = vellum_ui::serve_ui(&vault, port) {
+        eprintln!("ui server error: {}", e);
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }

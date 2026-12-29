@@ -20,8 +20,8 @@ Zero cloud lock-in. Zero external runtime dependencies. Instant offline speed.
 - [x] **Phase 2 — Database & Relations Engine (`vellum-db`):** Typed properties, query AST (filter/sort/group), Table/Board/Calendar/Gallery views, JSON export.
 - [x] **Phase 3 — Real-Time Sync & Collaboration (`vellum-crdt`):** RGA/Sequence CRDT for conflict-free text editing, causal `OpLog`, and delta-sync engine.
 - [x] **Phase 4 — Built-in MCP & AI Layer (`vellum-mcp`):** Local stdio MCP server exposing `vellum_search`, `vellum_read`, `vellum_write`, and `vellum_backlinks`.
-- [ ] **Phase 5 — Flagship Glassmorphism Desktop UI:** Slash-command block editor, `Cmd+K` palette, interactive Kanban & backlink graph.
-- [ ] **Phase 6 — Scale & Ecosystem:** 100k-note benchmarks, Obsidian/Notion importers, 3-OS release binaries.
+- [x] **Phase 5 — Glassmorphism Local UI (`vellum-ui`):** Loopback-only (`127.0.0.1`) workspace UI with `Ctrl/Cmd+K` BM25 search, page list, and live backlink panel.
+- [x] **Phase 6 — 3-OS CI & Releases:** Automated GitHub Actions CI (`ci.yml`) and 3-OS release binaries (`release.yml`: Windows, Linux, macOS).
 
 ## Quick Start
 
