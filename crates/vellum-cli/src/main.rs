@@ -30,6 +30,7 @@ fn main() -> ExitCode {
         "search" => cmd_search(&args[1..]),
         "backlinks" => cmd_backlinks(&args[1..]),
         "status" => cmd_status(&args[1..]),
+        "task" => cmd_task(&args[1..]),
         "mcp" => cmd_mcp(&args[1..]),
         "ui" => cmd_ui(&args[1..]),
         other => {
@@ -48,6 +49,9 @@ USAGE:\n\
     vellum list [--vault d]               List all pages in the vault\n\
     vellum search <query> [--vault d]     Instant offline BM25 full-text search\n\
     vellum backlinks [--vault d]          Show [[WikiLink]] backlink graph\n\
+    vellum task add <title> [--priority p] [--vault d]  Add persistent task\n\
+    vellum task list [--vault d]                        List tasks with completion %\n\
+    vellum task move <KEY> <status> [--vault d]         Move task workflow status\n\
     vellum status [--vault d]             Show vault health, pages, links, tasks and DB engine\n\
     vellum mcp [--vault d]                Start stdio JSON-RPC 2.0 MCP server (4 vault tools)\n\
     vellum ui [--vault d] [--port 8799]   Launch loopback Glassmorphism web UI (127.0.0.1)\n\
@@ -159,6 +163,76 @@ fn cmd_search(args: &[String]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+fn cmd_task(args: &[String]) -> ExitCode {
+    let vault = Vault::new(vault_arg(args));
+    let tasks_path = vault.meta_dir().join("tasks.tsv");
+    let sub = args.first().map(String::as_str).unwrap_or("list");
+    let mut board = vellum_tasks::TaskBoard::load_tsv(&tasks_path, "VEL");
+
+    match sub {
+        "add" => {
+            let Some(title) = args.get(1).filter(|s| !s.starts_with("--")) else {
+                eprintln!("Usage: vellum task add <title> [--priority urgent|high|medium|low] [--vault dir]");
+                return ExitCode::from(2);
+            };
+            let prio = args
+                .windows(2)
+                .find(|w| w[0] == "--priority")
+                .and_then(|w| vellum_core::Priority::parse(&w[1]))
+                .unwrap_or(vellum_core::Priority::Medium);
+            let task = board.create(title, prio);
+            if let Err(e) = board.save_tsv(&tasks_path) {
+                eprintln!("failed to save task: {}", e);
+                return ExitCode::from(1);
+            }
+            println!(
+                "Created {} [{}] — {}",
+                task.key,
+                task.priority.as_str(),
+                task.title
+            );
+            ExitCode::SUCCESS
+        }
+        "move" => {
+            let (Some(key), Some(st_raw)) = (args.get(1), args.get(2)) else {
+                eprintln!("Usage: vellum task move <KEY> <backlog|todo|in_progress|in_review|done|cancelled> [--vault dir]");
+                return ExitCode::from(2);
+            };
+            let Some(status) = vellum_core::TaskStatus::parse(st_raw) else {
+                eprintln!("invalid status '{}'", st_raw);
+                return ExitCode::from(2);
+            };
+            if !board.set_status(key, status) {
+                eprintln!("task '{}' not found", key);
+                return ExitCode::from(1);
+            }
+            if let Err(e) = board.save_tsv(&tasks_path) {
+                eprintln!("failed to save tasks: {}", e);
+                return ExitCode::from(1);
+            }
+            println!("Moved {} -> {}", key, status.as_str());
+            ExitCode::SUCCESS
+        }
+        _ => {
+            println!(
+                "Vellum Tasks ({:.0}% done, {} total):",
+                board.completion_pct(),
+                board.tasks.len()
+            );
+            for t in board.tasks.values() {
+                println!(
+                    "  [{}] ({}) {} — {}",
+                    t.key,
+                    t.priority.as_str(),
+                    t.status.as_str(),
+                    t.title
+                );
+            }
+            ExitCode::SUCCESS
+        }
+    }
 }
 
 fn cmd_ui(args: &[String]) -> ExitCode {

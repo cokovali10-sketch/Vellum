@@ -115,7 +115,15 @@ impl TaskBoard {
             ));
         }
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, out).map_err(|e| format!("write temp tasks: {}", e))?;
+        {
+            use std::io::Write;
+            let mut f =
+                std::fs::File::create(&tmp).map_err(|e| format!("write temp tasks: {}", e))?;
+            f.write_all(out.as_bytes())
+                .map_err(|e| format!("write temp tasks: {}", e))?;
+            f.sync_all()
+                .map_err(|e| format!("sync temp tasks: {}", e))?;
+        }
         if path.exists() {
             let _ = std::fs::remove_file(path);
         }

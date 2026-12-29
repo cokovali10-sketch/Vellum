@@ -54,11 +54,39 @@ impl Vault {
         Ok(target)
     }
 
-    /// Load a single page by slug.
+    /// Validate a page slug strictly to prevent path traversal (`..`, `/`, `\`, `:`).
+    pub fn validate_slug(slug: &str) -> VellumResult<()> {
+        if slug.is_empty()
+            || slug.contains("..")
+            || slug.contains('/')
+            || slug.contains('\\')
+            || slug.contains(':')
+            || slug.chars().any(|c| c.is_control())
+        {
+            return Err(VellumError::InvalidInput(format!(
+                "invalid page slug '{}'",
+                slug
+            )));
+        }
+        Ok(())
+    }
+
+    /// Load a single page by slug (strictly confined to `pages/`).
     pub fn load_page(&self, slug: &str) -> VellumResult<Page> {
+        Self::validate_slug(slug)?;
         let path = self.pages_dir().join(format!("{}.md", slug));
         if !path.exists() {
             return Err(VellumError::NotFound(format!("page '{}'", slug)));
+        }
+        if let (Ok(canon_dir), Ok(canon_file)) =
+            (fs::canonicalize(self.pages_dir()), fs::canonicalize(&path))
+        {
+            if !canon_file.starts_with(&canon_dir) {
+                return Err(VellumError::InvalidInput(format!(
+                    "path escapes vault: '{}'",
+                    slug
+                )));
+            }
         }
         let raw = fs::read_to_string(&path).map_err(|e| VellumError::Io(e.to_string()))?;
         Ok(parse_markdown_page(slug, &raw))
@@ -127,6 +155,9 @@ mod tests {
 
         let bl = vault.backlinks().unwrap();
         assert_eq!(bl.get("roadmap"), Some(&vec!["home".to_string()]));
+        assert!(vault.load_page("../../secret").is_err());
+        assert!(vault.load_page("sub/page").is_err());
+        assert!(vault.load_page("C:evil").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -28,6 +28,8 @@ pub fn serve_ui(vault: &Vault, port: u16) -> Result<(), String> {
     );
     for stream in listener.incoming().flatten() {
         let mut s = stream;
+        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+        let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(3)));
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
         loop {
@@ -68,7 +70,17 @@ pub fn serve_ui(vault: &Vault, port: u16) -> Result<(), String> {
         let method = parts.next().unwrap_or("GET");
         let path = parts.next().unwrap_or("/");
         let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
-        let (status, content_type, resp_body) = dispatch(vault, method, path, body);
+        let headers = req.split_once("\r\n\r\n").map(|(h, _)| h).unwrap_or(&req);
+        let (status, content_type, resp_body) =
+            if method == "POST" && !is_allowed_origin(headers, port) {
+                (
+                    "403 Forbidden",
+                    "application/json",
+                    "{\"error\":\"cross-origin request blocked\"}".to_string(),
+                )
+            } else {
+                dispatch(vault, method, path, body)
+            };
         let resp = format!(
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{}",
             status,
@@ -80,6 +92,24 @@ pub fn serve_ui(vault: &Vault, port: u16) -> Result<(), String> {
         let _ = s.flush();
     }
     Ok(())
+}
+
+/// Allow loopback-only `Origin` headers (or absent `Origin` from non-browser CLI tools).
+pub fn is_allowed_origin(headers: &str, port: u16) -> bool {
+    let origin = headers.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        if k.trim().eq_ignore_ascii_case("origin") {
+            Some(v.trim())
+        } else {
+            None
+        }
+    });
+    match origin {
+        None => true,
+        Some(o) => {
+            o == format!("http://127.0.0.1:{}", port) || o == format!("http://localhost:{}", port)
+        }
+    }
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
@@ -630,6 +660,11 @@ mod tests {
         assert_eq!(st, "200 OK");
         assert!(exp.contains("\"exported_pages\":1"));
         assert!(exp.contains("\"exported_tasks\":1"));
+
+        // Verify Origin/CSRF guard blocks cross-origin POST requests.
+        assert!(!is_allowed_origin("Origin: https://evil.example\r\n", 8799));
+        assert!(is_allowed_origin("Origin: http://127.0.0.1:8799\r\n", 8799));
+        assert!(is_allowed_origin("Host: 127.0.0.1:8799\r\n", 8799));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
