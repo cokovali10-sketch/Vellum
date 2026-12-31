@@ -1,5 +1,7 @@
 //! Core domain primitives for the Vellum local-first Knowledge & Task OS.
 
+pub mod json;
+
 use std::collections::BTreeSet;
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};

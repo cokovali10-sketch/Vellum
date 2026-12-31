@@ -403,31 +403,8 @@ fn percent_decode(s: &str) -> String {
 }
 
 fn extract_json_str(raw: &str, key: &str) -> Option<String> {
-    let pat = format!("\"{}\"", key);
-    let idx = raw.find(&pat)?;
-    let after = raw[idx + pat.len()..]
-        .trim_start()
-        .strip_prefix(':')?
-        .trim_start()
-        .strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = after.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => return Some(out),
-            '\\' => match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('"') => out.push('"'),
-                Some('\\') => out.push('\\'),
-                Some(c) => out.push(c),
-                None => break,
-            },
-            c => out.push(c),
-        }
-    }
-    None
+    let val = vellum_core::json::parse_json(raw).ok()?;
+    val.get(key)?.as_str().map(String::from)
 }
 
 fn index_html() -> &'static str {

@@ -1,9 +1,10 @@
 //! Built-in zero-dependency stdio JSON-RPC 2.0 MCP server for Vellum vaults.
 //!
-//! Exposes 4 local-first tools (`vellum_search`, `vellum_read`, `vellum_write`,
-//! `vellum_backlinks`) with strict stdout/stderr separation.
+//! Uses `vellum_core::json::parse_json` (strict RFC 8259) and exposes 4 local-first
+//! tools (`vellum_search`, `vellum_read`, `vellum_write`, `vellum_backlinks`).
 
 use std::io::{BufRead, Write};
+use vellum_core::json::{parse_json, JsonValue};
 use vellum_core::json_escape;
 use vellum_markdown::{parse_markdown_page, serialize_markdown_page};
 use vellum_search::SearchIndex;
@@ -30,17 +31,19 @@ pub fn serve_stdio(vault: &Vault) {
 
 /// Handle a single JSON-RPC 2.0 line against `vault`.
 pub fn handle_line(vault: &Vault, line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
-        return Some(
-            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}"#
-                .to_string(),
-        );
-    }
-    let method = extract_str(trimmed, "method").unwrap_or_default();
-    let id_json = extract_id_json(trimmed)?;
+    let req = match parse_json(line) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{{\"code\":-32700,\"message\":\"Parse error: {}\"}}}}",
+                json_escape(&e)
+            ));
+        }
+    };
+    let id_json = req.get("id").map(JsonValue::to_json)?;
+    let method = req.get("method").and_then(JsonValue::as_str).unwrap_or("");
 
-    match method.as_str() {
+    match method {
         "initialize" => Some(format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"vellum\",\"version\":\"{}\"}}}}}}",
             id_json,
@@ -54,20 +57,28 @@ pub fn handle_line(vault: &Vault, line: &str) -> Option<String> {
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
             id_json, TOOLS_JSON
         )),
-        "tools/call" => Some(handle_tool_call(vault, &id_json, trimmed)),
+        "tools/call" => Some(handle_tool_call(vault, &id_json, req.get("params"))),
         _ => Some(format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32601,\"message\":\"Method not found: {}\"}}}}",
             id_json,
-            json_escape(&method)
+            json_escape(method)
         )),
     }
 }
 
-fn handle_tool_call(vault: &Vault, id_json: &str, raw: &str) -> String {
-    let name = extract_str(raw, "name").unwrap_or_default();
-    match name.as_str() {
+fn handle_tool_call(vault: &Vault, id_json: &str, params: Option<&JsonValue>) -> String {
+    let name = params
+        .and_then(|p| p.get("name"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let args = params.and_then(|p| p.get("arguments"));
+
+    match name {
         "vellum_search" => {
-            let query = extract_str(raw, "query").unwrap_or_default();
+            let query = args
+                .and_then(|a| a.get("query"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("");
             let pages = vault.list_pages().unwrap_or_default();
             let mut idx = SearchIndex::default();
             for p in &pages {
@@ -80,7 +91,7 @@ fn handle_tool_call(vault: &Vault, id_json: &str, raw: &str) -> String {
                 idx.index_doc(&p.slug, &p.title, &body);
             }
             let hits: Vec<String> = idx
-                .search(&query, 15)
+                .search(query, 15)
                 .into_iter()
                 .map(|h| format!("[{:.3}] {} ({})", h.score, h.title, h.doc_id))
                 .collect();
@@ -92,19 +103,28 @@ fn handle_tool_call(vault: &Vault, id_json: &str, raw: &str) -> String {
             ok_text(id_json, &text)
         }
         "vellum_read" => {
-            let slug = extract_str(raw, "slug").unwrap_or_default();
-            match vault.load_page(&slug) {
+            let slug = args
+                .and_then(|a| a.get("slug"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("");
+            match vault.load_page(slug) {
                 Ok(page) => ok_text(id_json, &serialize_markdown_page(&page)),
                 Err(e) => err_text(id_json, &e.to_string()),
             }
         }
         "vellum_write" => {
-            let title = extract_str(raw, "title").unwrap_or_default();
-            let body = extract_str(raw, "body").unwrap_or_default();
+            let title = args
+                .and_then(|a| a.get("title"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("");
+            let body = args
+                .and_then(|a| a.get("body"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("");
             if title.trim().is_empty() {
                 return err_text(id_json, "title must not be empty");
             }
-            let page = parse_markdown_page(&title, &body);
+            let page = parse_markdown_page(title, body);
             match vault.save_page(&page) {
                 Ok(_) => ok_text(
                     id_json,
@@ -148,61 +168,18 @@ fn err_text(id_json: &str, text: &str) -> String {
     )
 }
 
-fn extract_id_json(raw: &str) -> Option<String> {
-    let idx = raw.find("\"id\"")?;
-    let after = raw[idx + 4..].trim_start().strip_prefix(':')?.trim_start();
-    if let Some(rest) = after.strip_prefix('"') {
-        let end = rest.find('"')?;
-        Some(format!("\"{}\"", json_escape(&rest[..end])))
-    } else {
-        let end = after
-            .find(|c: char| !c.is_ascii_digit() && c != '-')
-            .unwrap_or(after.len());
-        if end == 0 {
-            None
-        } else {
-            Some(after[..end].to_string())
-        }
-    }
-}
-
-fn extract_str(raw: &str, key: &str) -> Option<String> {
-    let pat = format!("\"{}\"", key);
-    let idx = raw.find(&pat)?;
-    let after = raw[idx + pat.len()..]
-        .trim_start()
-        .strip_prefix(':')?
-        .trim_start()
-        .strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = after.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => return Some(out),
-            '\\' => match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('"') => out.push('"'),
-                Some('\\') => out.push('\\'),
-                Some(c) => out.push(c),
-                None => break,
-            },
-            c => out.push(c),
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use vellum_core::now_ms;
 
     #[test]
-    fn mcp_lists_tools_writes_searches_and_reads_pages() {
+    fn mcp_lists_tools_writes_searches_reads_and_rejects_bad_json() {
         let dir = std::env::temp_dir().join(format!("vellum_mcp_{}", now_ms()));
         let vault = Vault::new(&dir);
+
+        let bad = handle_line(&vault, "{not-json").unwrap();
+        assert!(bad.contains("-32700"));
 
         let list =
             handle_line(&vault, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
@@ -229,7 +206,14 @@ mod tests {
         .unwrap();
         assert!(read.contains("See [[Roadmap]]"));
 
-        // Notifications return None
+        // Path traversal rejected safely by Vault::load_page
+        let trav = handle_line(
+            &vault,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"vellum_read","arguments":{"slug":"../../evil"}}}"#,
+        )
+        .unwrap();
+        assert!(trav.contains("\"isError\":true"));
+
         assert!(handle_line(
             &vault,
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
