@@ -1,4 +1,18 @@
-# Vellum
+<div align="center">
+
+<img src="assets/hero.svg" alt="Vellum — Local-First Knowledge & Task OS" width="100%" />
+
+<p>
+  <a href="https://github.com/cokovali10-sketch/Vellum/releases"><img src="https://img.shields.io/github/v/release/cokovali10-sketch/Vellum?style=flat-square&color=10b981" alt="Release" /></a>
+  <img src="https://img.shields.io/badge/Rust-2021-orange?style=flat-square&logo=rust" alt="Rust 2021" />
+  <img src="https://img.shields.io/badge/dependencies-0-22d3ee?style=flat-square" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/crates-10-818cf8?style=flat-square" alt="10 Crates" />
+  <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" />
+</p>
+
+</div>
+
+# Vellum v2.3.0
 
 **Local-first Knowledge & Task OS — Notes (Obsidian) + Blocks/Databases (Notion) + Issues/Cycles (Linear) in pure Rust.**
 
