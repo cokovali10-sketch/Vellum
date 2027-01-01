@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 230" width="960" height="230" role="img" aria-label="Vellum 10-Crate Zero-Dependency Local-First Architecture">
+  <defs>
+    <linearGradient id="vbg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070910"/>
+      <stop offset="100%" stop-color="#111528"/>
+    </linearGradient>
+    <linearGradient id="vgrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <style>
+      .t { font: 700 13px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #94a3b8; letter-spacing: 1.5px; }
+      .ct { font: 700 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #eef3fb; }
+      .cs { font: 500 10.5px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #94a3b8; }
+      .pill { fill: rgba(255,255,255,0.05); stroke: rgba(167,139,250,0.35); stroke-width: 1.2; }
+      .flow { fill: none; stroke: url(#vgrad); stroke-width: 2; stroke-dasharray: 5 5; }
+      @keyframes dash { to { stroke-dashoffset: -20; } }
+      .ad { animation: dash 1.2s linear infinite; }
+    </style>
+  </defs>
+
+  <rect width="960" height="230" rx="18" fill="url(#vbg)"/>
+  <rect x="1" y="1" width="958" height="228" rx="17" fill="none" stroke="rgba(167,139,250,0.25)"/>
+
+  <text x="34" y="34" class="t">VELLUM v2.3.0 · 10 ZERO-DEP RUST CRATES (~551 KB) · LOCAL-FIRST KNOWLEDGE &amp; TASK OS</text>
+
+  <!-- Row 1: Core -->
+  <rect x="34" y="56" width="168" height="58" rx="12" class="pill"/>
+  <text x="118" y="81" text-anchor="middle" class="ct">vellum-core</text>
+  <text x="118" y="99" text-anchor="middle" class="cs">RFC 8259 JSON</text>
+
+  <rect x="218" y="56" width="168" height="58" rx="12" class="pill"/>
+  <text x="302" y="81" text-anchor="middle" class="ct">vellum-crdt</text>
+  <text x="302" y="99" text-anchor="middle" class="cs">RGA + OpLog sync</text>
+
+  <rect x="402" y="56" width="168" height="58" rx="12" class="pill"/>
+  <text x="486" y="81" text-anchor="middle" class="ct">vellum-markdown</text>
+  <text x="486" y="99" text-anchor="middle" class="cs">WikiLinks + AST</text>
+
+  <rect x="586" y="56" width="168" height="58" rx="12" class="pill"/>
+  <text x="670" y="81" text-anchor="middle" class="ct">vellum-search</text>
+  <text x="670" y="99" text-anchor="middle" class="cs">BM25 full-text</text>
+
+  <rect x="770" y="56" width="156" height="58" rx="12" class="pill"/>
+  <text x="848" y="81" text-anchor="middle" class="ct">vellum-tasks</text>
+  <text x="848" y="99" text-anchor="middle" class="cs">Kanban + sync_all</text>
+
+  <path d="M118 114 L118 138 L848 138 L848 114" class="flow ad"/>
+
+  <!-- Row 2: Platform -->
+  <rect x="34" y="148" width="168" height="58" rx="12" class="pill"/>
+  <text x="118" y="173" text-anchor="middle" class="ct">vellum-db</text>
+  <text x="118" y="191" text-anchor="middle" class="cs">Query AST</text>
+
+  <rect x="218" y="148" width="168" height="58" rx="12" class="pill"/>
+  <text x="302" y="173" text-anchor="middle" class="ct">vellum-storage</text>
+  <text x="302" y="191" text-anchor="middle" class="cs">validate_slug guard</text>
+
+  <rect x="402" y="148" width="168" height="58" rx="12" class="pill"/>
+  <text x="486" y="173" text-anchor="middle" class="ct">vellum-mcp</text>
+  <text x="486" y="191" text-anchor="middle" class="cs">AI agent server</text>
+
+  <rect x="586" y="148" width="168" height="58" rx="12" class="pill"/>
+  <text x="670" y="173" text-anchor="middle" class="ct">vellum-ui</text>
+  <text x="670" y="191" text-anchor="middle" class="cs">Split + SVG graph</text>
+
+  <rect x="770" y="148" width="156" height="58" rx="12" class="pill"/>
+  <text x="848" y="173" text-anchor="middle" class="ct">vellum-cli</text>
+  <text x="848" y="191" text-anchor="middle" class="cs">14/14 tests pass</text>
+</svg>

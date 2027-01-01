@@ -18,15 +18,22 @@
 
 Zero cloud lock-in. Zero external runtime dependencies. Instant offline speed.
 
-## Workspace Architecture (7 Crates — Phase 1 Complete)
+## Workspace Architecture (10 Crates)
 
-- `vellum-core` — Domain types (`Page`, `Block`, `TaskStatus`, `Priority`, `VellumId`, `VellumError`).
-- `vellum-crdt` — Lamport clocks, Vector clocks, `LwwRegister`, `LwwSet` (strong eventual consistency).
+<div align="center">
+  <img src="assets/architecture.svg" alt="Vellum 10-crate zero-dependency Rust architecture" width="100%" />
+</div>
+
+- `vellum-core` — Domain types (`Page`, `Block`, `TaskStatus`, `Priority`, `VellumId`, `VellumError`, strict RFC 8259 JSON).
+- `vellum-crdt` — Lamport clocks, Vector clocks, `LwwRegister`, `LwwSet`, RGA & causal `OpLog` delta-sync.
 - `vellum-markdown` — Bidirectional Markdown + YAML frontmatter + `[[WikiLinks]]` + `#tags` + block parser.
 - `vellum-search` — Fast offline BM25 inverted-index search engine.
-- `vellum-tasks` — Linear-style issue board, workflow statuses, priorities, Kanban projection.
-- `vellum-storage` — Atomic, durable local-first Markdown vault + backlink graph.
-- `vellum-cli` — `vellum init`, `new`, `list`, `search`, `backlinks`, `version`.
+- `vellum-tasks` — Linear-style issue board, workflow statuses, priorities, Kanban projection (`save_tsv`/`load_tsv` + `sync_all`).
+- `vellum-db` — Typed properties, query AST (filter/sort/group), Table/Board/Calendar/Gallery views.
+- `vellum-storage` — Atomic, durable local-first Markdown vault + backlink graph (`validate_slug` path-traversal guard).
+- `vellum-mcp` — Local stdio MCP server exposing `vellum_search`, `vellum_read`, `vellum_write`, and `vellum_backlinks`.
+- `vellum-ui` — Loopback-only (`127.0.0.1`) Glassmorphism UI with split live preview, Kanban, SVG graph, and `Ctrl+K` BM25 search.
+- `vellum-cli` — `vellum init`, `new`, `list`, `search`, `backlinks`, `task add|list|move`, `version`.
 
 ## Master Roadmap
 
